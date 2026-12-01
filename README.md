@@ -15,6 +15,8 @@ Review `deploy/` and `scripts/sandbox.py` before deploying. Configure your own i
 
 The web app uses passphrase authentication and exact-host/origin validation. Keep it on loopback and configure the allowed HTTPS origin before forwarding it. The default port is 4318. Calendar and relative filters support inspecting recorded usage; uncertain model/pricing records remain unpriced. See the [API description](docs/API.md).
 
+The collector reads plain Codex session logs and, on Python 3.14 with Zstandard support, compressed `.jsonl.zst` archives. It tracks archive progress across scans. The Privacy & pricing view reports archive coverage. Dashboard costs use published API-equivalent rates. The Last 5 hours filter sums locally recorded usage in a rolling window.
+
 ## Add or update model pricing
 
 Run the pricing command with the exact Codex model ID and its input, cached input, and output prices in USD per million tokens. Include `--cache-write` if the provider publishes a cache-write rate. For example:

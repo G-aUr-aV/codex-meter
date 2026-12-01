@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {selectUsage,timeBuckets,zero} from '../public/usage.mjs';
+import {selectSessions,selectUsage,timeBuckets,zero} from '../public/usage.mjs';
 import {resolveRange} from '../public/time-range.mjs';
 const now=Date.parse('2026-10-20T12:00:00+05:30'),at=Date.parse('2026-10-20T10:00:00+05:30')/1000;
 const event=(offset,tokens,extra={})=>({at:at+offset,session:'a'.repeat(24),turn:'b'.repeat(24),model:'gpt-6.1-sol',tier:'standard',effort:'high',role:'Codex',...zero(),requests:1,pricedRequests:1,total_tokens:tokens,input_tokens:tokens,costUSD:tokens/1000,...extra});
@@ -32,6 +32,16 @@ test('date and all-time paths preserve original aggregates independently of reta
  const f=fixture();f.daily=[{date:'2026-10-20',...zero(),total_tokens:12345,models:[]}];
  assert.equal(selectUsage(f,resolveRange({preset:'today'},now)).totals.total_tokens,12345);
  assert.equal(selectUsage(f,resolveRange({preset:'all'},now)).totals.total_tokens,10000);
+});
+test('all-time sessions keep totals from turns outside the detail limit',()=>{
+ const f=fixture();
+ f.sessions=[{id:'a'.repeat(24),lastAt:at+1,turns:20,total_tokens:10000}];
+ const all=selectUsage(f,resolveRange({preset:'all'},now));
+ assert.equal(selectSessions(f,all)[0].total_tokens,10000);
+ assert.equal(selectSessions(f,all)[0].turns,20);
+ const timed=selectUsage(f,range());
+ assert.equal(selectSessions(f,timed)[0].total_tokens,5000);
+ assert.equal(selectSessions(f,timed)[0].turns,1);
 });
 test('chart switches second/minute/hour/day buckets without losing selected totals',()=>{
  const f=fixture();for(const [seconds,granularity]of [[60,'second'],[3600,'minute'],[86400,'hour'],[864000,'day']]){

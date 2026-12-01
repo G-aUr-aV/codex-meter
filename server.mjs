@@ -31,7 +31,8 @@ export function sanitizeReport(r, configuredModels = []) {
     daily: bounded(r.daily,365).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d.date)).map(d => ({date:d.date,...metrics(d),
       models:bounded(d.models,modelLimit).map(m => ({model:model(m.model),...metrics(m)}))})),
     models:bounded(r.models,modelLimit).map(m => ({model:model(m.model),...metrics(m)})),
-    sessions:bounded(r.sessions,2000).map(s => ({id:id(s.id),firstAt:number(s.firstAt),lastAt:number(s.lastAt),role:role(s.role),...metrics(s)})),
+    sessions:bounded(r.sessions,2000).map(s => ({id:id(s.id),firstAt:number(s.firstAt),lastAt:number(s.lastAt),
+      role:role(s.role),turns:s.turns===undefined?null:number(s.turns),...metrics(s)})),
     turns:bounded(r.turns,2500).map(t => ({id:id(t.id),session:id(t.session),at:number(t.at),model:model(t.model),
       role:role(t.role),tier:SAFE_TIERS.has(t.tier)?t.tier:'unknown',effort:SAFE_EFFORT.has(t.effort)?t.effort:'unknown',
       toolCalls:number(t.toolCalls),durationSeconds:number(t.durationSeconds),...metrics(t)})),
@@ -39,7 +40,7 @@ export function sanitizeReport(r, configuredModels = []) {
       model:model(e.model),tier:SAFE_TIERS.has(e.tier)?e.tier:'unknown',effort:SAFE_EFFORT.has(e.effort)?e.effort:'unknown',
       role:role(e.role),...metrics(e)})),
     coverage:Object.fromEntries(['sourceFiles','lagBytes','lastEventAt','scanMs','allSessions','allTurns','omittedTurns','daysLimit',
-      'malformedLines','oversizedLines','counterResets','unsupportedFiles','eventDetailsVersion','eventLimit','omittedEvents','eventsFrom'].map(k=>[k,number(r.coverage?.[k])])),
+      'malformedLines','oversizedLines','counterResets','unsupportedFiles','compressedFiles','compressedFilesCompleted','compressedFilesFailed','eventDetailsVersion','eventLimit','omittedEvents','eventsFrom'].map(k=>[k,number(r.coverage?.[k])])),
     pricing:{verified:'2026-10-20',currency:'USD',basis:'API-equivalent token estimates',
       models:Object.fromEntries(Object.entries(r.pricing?.models||{}).filter(([k,v])=>catalog.has(k)&&v).map(([k,v])=>[k,
         Object.fromEntries(['input','cached','write','output','long_threshold','long_input','long_output','long_cached'].filter(f=>v[f]!==undefined).map(f=>[f,number(v[f])]))]))}

@@ -1,6 +1,6 @@
 'use strict';
 import {PRESETS,dateKey,timeKey,timestampLabel,resolveRange,shiftRange,rangeLabel,chartWindow} from './time-range.mjs';
-import {METRICS,zero,plus,selectUsage,timeBuckets} from './usage.mjs';
+import {METRICS,zero,plus,selectSessions,selectUsage,timeBuckets} from './usage.mjs';
 const $=id=>document.getElementById(id);
 const compact=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1});
 const integer=new Intl.NumberFormat('en-US');
@@ -68,13 +68,13 @@ function render(){
  let note='Costs are API-equivalent estimates, not subscription charges.';
  if(t.unpricedRequests)note+=` ${integer.format(t.unpricedRequests)} requests have no reliable price and are excluded from the cost subtotal. Their tokens are included.`;
  if(report.coverage.lagBytes)note+=' Some log bytes are awaiting collection.';
- if(report.coverage.malformedLines||report.coverage.oversizedLines||report.coverage.counterResets||report.coverage.unsupportedFiles)note+=' Some source records could not be counted reliably; see Privacy & pricing.';
+ if(report.coverage.malformedLines||report.coverage.oversizedLines||report.coverage.counterResets||report.coverage.compressedFilesFailed||report.coverage.unsupportedFiles)note+=' Some source records could not be counted reliably; see Privacy & pricing.';
  if(p.range.timed)note+=' Usage is assigned to each logged timestamp; it does not reconstruct when individual tokens were generated. Legacy batches are assigned to their log timestamp.';
  if(p.incomplete)note+=p.range.timed?' This window reaches beyond available time detail; the displayed subtotal is partial. Older usage remains in date totals and All time.':' This date range reaches beyond available daily history; the displayed subtotal may be incomplete. All time retains the full ledger total.';
  if(p.range.timed&&p.available===false)note+=' Time detail is not ready; refresh after the next collection.';
  $('coverage-note').lastElementChild.textContent=note;
  renderChart(p);renderMix(p);renderTurns(p);renderSessions(p);renderModels(p);renderPrices();
- $('privacy-coverage').textContent=`Current coverage: ${report.coverage.sourceFiles} retained files; ${report.coverage.allSessions} sessions; ${report.coverage.allTurns} turns. ${report.coverage.malformedLines} malformed lines, ${report.coverage.oversizedLines} oversized lines, ${report.coverage.counterResets} ambiguous counter resets, ${report.coverage.unsupportedFiles} unsupported compressed files. Turns belong to individual threads; delegated agents and automatic review have separate rows. ${report.coverage.omittedTurns?report.coverage.omittedTurns+' older turns are outside the detailed list; aggregate totals are retained.':''}`;
+ $('privacy-coverage').textContent=`Current coverage: ${report.coverage.sourceFiles} retained files; ${report.coverage.allSessions} sessions; ${report.coverage.allTurns} turns. ${report.coverage.malformedLines} malformed lines, ${report.coverage.oversizedLines} oversized lines, ${report.coverage.counterResets} ambiguous counter resets, ${report.coverage.compressedFilesCompleted} of ${report.coverage.compressedFiles} archives read, ${report.coverage.compressedFilesFailed} unreadable, ${report.coverage.unsupportedFiles} unsupported. Turns belong to individual threads; delegated agents and automatic review have separate rows. ${report.coverage.omittedTurns?report.coverage.omittedTurns+' older turns are outside the detailed list; aggregate totals are retained.':''}`;
 }
 function renderChart(p){
  const wrap=$('chart');wrap.replaceChildren();
@@ -127,9 +127,12 @@ function renderTurns(p){
  $('turns-caption').textContent=`Showing ${shown.length} of ${all.length} retained turns${report.coverage.omittedTurns?' · older details omitted':''}`;$('more-turns').hidden=limit>=all.length;
 }
 function renderSessions(p){
- const sessions=new Map();for(const t of p.turns){if(!sessions.has(t.session))sessions.set(t.session,{id:t.session,at:t.at,turns:0,role:t.role,...zero()});const s=sessions.get(t.session);s.turns++;plus(s,t);}
+ const sessions=selectSessions(report,p);
+ $('sessions-caption').textContent=p.range.all
+  ? `Showing ${integer.format(sessions.length)} of ${integer.format(report.coverage.allSessions)} recorded sessions`
+  : p.range.timed?'Usage within the selected times':'Usage from retained turns that started in this date range';
  const body=$('sessions-body');body.replaceChildren();
- for(const s of sessions.values()){const row=node('tr'),first=node('td');first.append(node('strong','',`Session ${s.id.slice(0,8)}`),node('div','turn-meta',`${s.role} · ${clock(s.at)}`));row.append(first,node('td','',s.turns),node('td','',compact.format(s.total_tokens)),node('td','',s.input_tokens?(s.cached_input_tokens/s.input_tokens*100).toFixed(1)+'%':'—'),node('td',s.pricedRequests?'cost-cell':'unpriced',costText(s)));body.append(row);}if(!sessions.size)emptyTable(body,5,'No sessions in this period.');
+ for(const s of sessions){const row=node('tr'),first=node('td');first.append(node('strong','',`Session ${s.id.slice(0,8)}`),node('div','turn-meta',`${s.role==='Review'?'Automatic review':s.role} · ${clock(s.at)}`));row.append(first,node('td','',s.turns??'—'),node('td','',compact.format(s.total_tokens)),node('td','',s.input_tokens?(s.cached_input_tokens/s.input_tokens*100).toFixed(1)+'%':'—'),node('td',s.pricedRequests?'cost-cell':'unpriced',costText(s)));body.append(row);}if(!sessions.length)emptyTable(body,5,'No sessions in this period.');
 }
 function renderModels(p){
  const body=$('models-body');body.replaceChildren();for(const m of p.models){const row=node('tr');row.append(node('td','',prettyModel(m.model)),node('td','',integer.format(m.requests)),node('td','',compact.format(m.input_tokens)),node('td','',compact.format(m.cached_input_tokens)),node('td','',compact.format(m.output_tokens)),node('td',m.pricedRequests?'cost-cell':'unpriced',costText(m)));body.append(row);}if(!p.models.length)emptyTable(body,6,'No model activity in this period.');

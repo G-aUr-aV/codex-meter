@@ -71,7 +71,7 @@ test('second selections include the complete end second and parse IST independen
 });
 test('timed presets are exact rolling windows; navigation preserves seconds across midnight',()=>{
  const now=Date.parse('2026-10-20T00:00:10.500+05:30');
- for(const [preset,span]of [['15m',900],['1h',3600],['24h',86400]]){
+ for(const [preset,span]of [['15m',900],['1h',3600],['5h',18000],['24h',86400]]){
   const r=resolveRange({preset},now);assert.equal(r.to-r.from,span);assert.equal(r.to,Math.floor(now/1000)+1);
   const previous=resolveRange(shiftRange(r,-1,now),now);assert.equal(previous.to,r.from);assert.equal(previous.span,span);
   assert.equal(shiftRange(r,1,now),null);

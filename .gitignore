@@ -17,6 +17,7 @@ artifacts/
 *.db
 *.db-*
 *.jsonl
+*.jsonl.zst
 *.pem
 *.key
 auth.json

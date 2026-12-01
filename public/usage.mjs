@@ -2,6 +2,17 @@ import {dateKey} from './time-range.mjs';
 export const METRICS=['input_tokens','cached_input_tokens','cache_write_input_tokens','output_tokens','reasoning_output_tokens','total_tokens','requests','pricedRequests','unpricedRequests','costUSD','legacyRequests'];
 export const zero=()=>Object.fromEntries(METRICS.map(k=>[k,0]));
 export const plus=(a,b)=>{for(const k of METRICS)a[k]+=(b[k]||0);return a;};
+export function selectSessions(report, period){
+ if(period.range.all&&report.sessions?.length){
+  return report.sessions.map(s=>({...s,at:s.lastAt}));
+ }
+ const sessions=new Map();
+ for(const t of period.turns){
+  if(!sessions.has(t.session))sessions.set(t.session,{id:t.session,at:t.at,turns:0,role:t.role,...zero()});
+  const s=sessions.get(t.session);s.turns++;plus(s,t);
+ }
+ return [...sessions.values()];
+}
 export function selectUsage(report,range){
  const daily=report.daily.filter(d=>(!range.start||d.date>=range.start)&&d.date<=range.end);
  if(!range.timed){

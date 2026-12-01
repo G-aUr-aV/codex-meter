@@ -4,7 +4,7 @@ const DAY=86400000;
 const dayFormat=new Intl.DateTimeFormat('en-CA',{timeZone:TIME_ZONE,year:'numeric',month:'2-digit',day:'2-digit'});
 const labelFormat=new Intl.DateTimeFormat('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'});
 export const PRESETS=[
- ['15m','Last 15 minutes'],['1h','Last hour'],['24h','Last 24 hours'],
+ ['15m','Last 15 minutes'],['1h','Last hour'],['5h','Last 5 hours'],['24h','Last 24 hours'],
  ['today','Today'],['yesterday','Yesterday'],['7d','Last 7 days'],['30d','Last 30 days'],
  ['90d','Last 90 days'],['this-week','This week'],['last-week','Last week'],
  ['this-month','This month'],['last-month','Last month'],['this-year','This year'],['last-year','Last year'],
@@ -26,8 +26,8 @@ export const rangeLabel=r=>r.all?'All retained history':r.timed?`${timestampLabe
 export function resolveRange(selection={preset:'7d'},now=Date.now()){
  const today=dateKey(now/1000),preset=selection.preset;
  let start=today,end=today,unit='days';
- if(['15m','1h','24h'].includes(preset)){
-  const to=Math.floor(now/1000)+1,from=to-{'15m':900,'1h':3600,'24h':86400}[preset];
+ if(['15m','1h','5h','24h'].includes(preset)){
+  const to=Math.floor(now/1000)+1,from=to-{'15m':900,'1h':3600,'5h':18000,'24h':86400}[preset];
   return {preset,start:dateKey(from),end:dateKey(to-1),from,to,timed:true,all:false,unit:'seconds',span:to-from};
  }
  if(preset==='all')return {preset,start:null,end:today,all:true,unit:'all',span:0};

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from collector import Collector, counters, price
+from collector import Collector, counters, price, zstd
 
 BASE=Path(__file__).resolve().parents[1]
 SECRET='PRIVATE_PROMPT_SENTINEL_never_publish_or_store'
@@ -33,11 +33,14 @@ class Tests(unittest.TestCase):
         self.file=self.source/'rollout.jsonl';self.output=self.root/'published'/'report.json'
         self.c=Collector([self.source],self.root/'private',self.output,BASE/'pricing.json')
     def tearDown(self):
+        self.c.close_archive()
         self.c.db.close();self.temp.cleanup()
     def write(self,rows,name=None):
         (self.source/(name or 'rollout.jsonl')).write_text(''.join(json.dumps(r)+'\n' for r in rows))
     def scan(self):
         self.c.scan();return json.loads(self.output.read_text())
+    def archive_data(self, rows):
+        return zstd.compress(''.join(json.dumps(record)+'\n' for record in rows).encode())
     def test_modern_records_supersede_legacy_and_reemits(self):
         self.write(prefix()+[request(),legacy(),legacy(at='2026-10-20T01:00:03Z'),request()])
         r=self.scan();self.assertEqual(r['totals']['total_tokens'],1100);self.assertEqual(r['totals']['requests'],1)
@@ -50,6 +53,13 @@ class Tests(unittest.TestCase):
     def test_duplicate_copied_session_and_response_do_not_double_count(self):
         data=prefix()+[request()];self.write(data);self.write(data,'copy.jsonl')
         self.assertEqual(self.scan()['totals']['requests'],1)
+    def test_long_response_ids_preserve_requests_and_deduplicate_replays(self):
+        first = 'r' * 432 + 'a'
+        second = 'r' * 432 + 'b'
+        self.write(prefix()+[request(first), request(second), request(first)])
+        totals = self.scan()['totals']
+        self.assertEqual(totals['requests'], 2)
+        self.assertEqual(totals['total_tokens'], 2200)
     def test_partial_append_is_retried_and_no_private_text_persists(self):
         self.write(prefix()+[row('response_item',{'type':'message','content':SECRET}),request()])
         with self.file.open('a') as f:f.write(json.dumps(request('r2',at='2026-10-20T01:00:03Z')))
@@ -72,6 +82,43 @@ class Tests(unittest.TestCase):
              row('event_msg',{'type':'thread_settings_applied','thread_settings':{'service_tier':'default'}},'2026-10-20T02:00:01Z')]
         self.write([meta,*prefix()[1:],request(),legacy(),*own,request('child-real',turn='own',at='2026-10-20T02:00:02Z')])
         self.assertEqual(self.scan()['totals']['requests'],1)
+    def test_resumed_review_counter_seeds_baseline_and_repairs_old_ledger(self):
+        balance = usage(9000, 8000, 500)
+        starting = legacy(balance)
+        starting['payload']['info']['last_token_usage'] = usage()
+        meta, start, context, settings = prefix('review', 'next')
+        review = row('turn_context', {'turn_id':'previous', 'model':'codex-auto-review'})
+        context['payload']['model'] = 'codex-auto-review'
+        # Seed the row that the prior collector published for the starting balance.
+        prior = legacy(balance)
+        self.write([meta,review,prior])
+        self.assertEqual(self.scan()['totals']['total_tokens'], 9500)
+        response = request('review-1', turn='next')
+        response['payload']['thread_id'] = 'review'
+        self.write([meta,review,starting,start,context,settings,response,
+                    legacy(usage(10000, 8400, 600, r=60))])
+        self.c.db.execute("UPDATE files SET state=json_remove(state,'$.scanVersion')")
+        report = self.scan()
+        self.assertEqual(report['totals']['total_tokens'], 1100)
+        self.assertEqual(report['totals']['unpricedRequests'], 1)
+        self.assertEqual(report['totals']['legacyRequests'], 0)
+        self.assertEqual(report['sessions'][0]['turns'], 1)
+        self.assertEqual(self.scan()['totals'], report['totals'])
+
+    def test_replay_moves_response_to_owning_thread_and_removes_copied_usage(self):
+        self.write(prefix('fork')+[request(),legacy()], 'a-fork.jsonl')
+        self.assertEqual(self.scan()['totals']['requests'], 1)
+        owned = request()
+        owned['payload']['thread_id'] = 's1'
+        self.write(prefix()+[owned,legacy()])
+        self.write(prefix('fork')+[owned,legacy()], 'copy.jsonl')
+        report = self.scan()
+        self.assertEqual(report['totals']['requests'], 1)
+        self.assertEqual(report['totals']['total_tokens'], 1100)
+        self.assertEqual(report['sessions'][0]['id'], self.c.ident('session:s1'))
+        self.assertEqual(len(report['sessions']), 1)
+        self.assertAlmostEqual(report['totals']['costUSD'], .00224)
+        self.assertEqual(self.scan()['totals'], report['totals'])
     def test_unknown_model_never_gets_invented_price(self):
         rows=prefix();rows[2]['payload']['model']=SECRET;self.write(rows+[request()])
         r=self.scan();self.assertEqual(r['models'][0]['model'],'unknown');self.assertEqual(r['totals']['unpricedRequests'],1)
@@ -105,8 +152,109 @@ class Tests(unittest.TestCase):
         self.write(prefix()+[legacy(),legacy(usage(10,0,1,r=0),at='2026-10-20T01:00:03Z')])
         r=self.scan();self.assertEqual(r['totals']['requests'],1);self.assertEqual(r['coverage']['counterResets'],1)
     def test_unsupported_compressed_history_is_disclosed(self):
-        (self.source/'older.jsonl.zst').write_bytes(b'invented compressed fixture')
-        self.assertEqual(self.scan()['coverage']['unsupportedFiles'],1)
+        (self.source/'older.jsonl.zst').touch()
+        self.write(prefix()+[request()])
+        with patch('collector.zstd', None):
+            report = self.scan()
+        self.assertEqual(report['coverage']['unsupportedFiles'], 1)
+        self.assertEqual(report['totals']['requests'], 1)
+
+    @unittest.skipIf(zstd is None, 'Zstandard requires Python 3.14')
+    def test_compressed_history_counts_once_across_live_and_archived_copies(self):
+        live = prefix()+[request(), row('response_item', {'type':'message', 'content':SECRET})]
+        history = prefix('older', 'previous')+[request('older-request', turn='previous')]
+        self.write(live)
+        (self.source/'copy.jsonl.zst').write_bytes(self.archive_data(live))
+        (self.source/'older.jsonl.zst').write_bytes(self.archive_data(history[:4])+self.archive_data(history[4:]))
+        report = self.scan()
+        self.assertEqual(report['totals']['requests'], 2)
+        self.assertEqual(report['coverage']['compressedFiles'], 2)
+        self.assertEqual(report['coverage']['compressedFilesCompleted'], 2)
+        self.assertEqual(report['coverage']['unsupportedFiles'], 0)
+        self.assertEqual(report['coverage']['lagBytes'], 0)
+        self.assertEqual(self.scan()['totals'], report['totals'])
+        self.c.db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        for path in self.root.rglob('*'):
+            if path.is_file() and self.source not in path.parents:
+                self.assertNotIn(SECRET.encode(), path.read_bytes())
+
+    @unittest.skipIf(zstd is None, 'Zstandard requires Python 3.14')
+    def test_compressed_history_resumes_after_restart_and_plain_logs_stay_first(self):
+        fillers = [row('response_item', {'type':'message','content':'x'*700})]*5
+        archive = self.source/'older.jsonl.zst'
+        archive.write_bytes(self.archive_data(prefix()+fillers+[request('older-request')]))
+        self.write(prefix('live')+[request('live-request')])
+        with patch('collector.MAX_SCAN', 1500):
+            partial = self.scan()
+            self.assertEqual(partial['totals']['requests'], 1)
+            self.assertEqual(partial['coverage']['compressedFilesCompleted'], 0)
+            self.assertGreater(partial['coverage']['lagBytes'], 0)
+            self.c.close_archive()
+            self.c.db.close()
+            self.c = Collector([self.source],self.root/'private',self.output,BASE/'pricing.json')
+            for _ in range(8):
+                report = self.scan()
+                if not report['coverage']['lagBytes']:
+                    break
+        self.assertEqual(report['totals']['requests'], 2)
+        self.assertEqual(report['coverage']['compressedFilesCompleted'], 1)
+        self.assertEqual(report['coverage']['lagBytes'], 0)
+
+    @unittest.skipIf(zstd is None, 'Zstandard requires Python 3.14')
+    def test_changed_or_truncated_archive_retains_prior_usage_and_retries_repair(self):
+        archive = self.source/'older.jsonl.zst'
+        self.write(prefix('live')+[legacy()])
+        archive.write_bytes(self.archive_data(prefix()+[request()]))
+        self.assertEqual(self.scan()['totals']['requests'], 2)
+        # A complete first frame would hide the live legacy row if the failed scan committed.
+        copied = request('copied')
+        copied['payload']['thread_id'] = 'original'
+        archive.write_bytes(self.archive_data(prefix('live')+[copied])+self.archive_data([request()])[:-3])
+        failed = self.scan()
+        self.assertEqual(failed['totals']['requests'], 2)
+        self.assertEqual(failed['totals']['legacyRequests'], 1)
+        self.assertEqual(failed['coverage']['compressedFilesFailed'], 1)
+        self.assertEqual(failed['coverage']['compressedFilesCompleted'], 0)
+        self.assertEqual(self.scan()['totals'], failed['totals'])
+        archive.write_bytes(self.archive_data(prefix()+[request(), request('repaired')]))
+        report = self.scan()
+        self.assertEqual(report['totals']['requests'], 3)
+        self.assertEqual(report['coverage']['compressedFilesCompleted'], 1)
+        self.assertEqual(report['coverage']['compressedFilesFailed'], 0)
+
+    @unittest.skipIf(zstd is None, 'Zstandard requires Python 3.14')
+    def test_invalid_archive_is_disclosed_and_does_not_block_other_sources(self):
+        (self.source/'bad.jsonl.zst').write_bytes(b'not a zstandard frame')
+        (self.source/'good.jsonl.zst').write_bytes(self.archive_data(prefix()+[request()]))
+        self.write(prefix('live')+[request('live')])
+        report = self.scan()
+        # The bad file may consume this scan's budget; the next scan continues.
+        report = self.scan()
+        self.assertEqual(report['totals']['requests'], 2)
+        self.assertEqual(report['coverage']['compressedFilesFailed'], 1)
+        self.assertEqual(report['coverage']['compressedFilesCompleted'], 1)
+        self.assertEqual(report['coverage']['lagBytes'], 0)
+
+    @unittest.skipIf(zstd is None, 'Zstandard requires Python 3.14')
+    def test_reused_archive_inode_replays_changed_content(self):
+        archive = self.source/'older.jsonl.zst'
+        archive.write_bytes(self.archive_data(prefix()+[request()]))
+        self.assertEqual(self.scan()['totals']['requests'], 1)
+        inode = archive.stat().st_ino
+        archive.write_bytes(self.archive_data(prefix('replacement')+[request('r2'), request('r3')]))
+        self.assertEqual(archive.stat().st_ino, inode)
+        report = self.scan()
+        self.assertEqual(report['totals']['requests'], 3)
+        self.assertEqual(report['coverage']['compressedFilesCompleted'], 1)
+        self.assertEqual(self.scan()['totals'], report['totals'])
+
+    def test_reused_plain_inode_replays_from_new_session_start(self):
+        self.write(prefix()+[request()])
+        self.assertEqual(self.scan()['totals']['requests'], 1)
+        inode = self.file.stat().st_ino
+        self.write(prefix('replacement')+[request('r2'), request('r3')])
+        self.assertEqual(self.file.stat().st_ino, inode)
+        self.assertEqual(self.scan()['totals']['requests'], 3)
     def test_token_categories_and_long_context_pricing(self):
         rates=json.loads((BASE/'pricing.json').read_text())
         # 90k ordinary + 200k cache reads + 10k writes; long-context then Fast.
