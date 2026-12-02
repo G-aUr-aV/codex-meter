@@ -1,5 +1,7 @@
 # Meter
 
+[![CI](https://github.com/G-aUr-aV/codex-meter/actions/workflows/ci.yml/badge.svg)](https://github.com/G-aUr-aV/codex-meter/actions/workflows/ci.yml)
+
 A passive, local Codex usage dashboard. The collector incrementally parses selected local session logs and publishes sanitized numeric reports. The web process receives reports rather than raw prompts, responses or account credentials.
 
 ## Requirements and checks
