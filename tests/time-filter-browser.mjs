@@ -29,7 +29,7 @@ const app=await createApp({stateDir:dir,reportFile:dir+'/report.json',origins:['
 await new Promise(r=>app.listen(4320,'127.0.0.1',r));const origin='http://127.0.0.1:4320';
 const browser=await chromium.launch({headless:true}),context=await browser.newContext({viewport:{width:1440,height:1100},timezoneId:'America/Los_Angeles'}),page=await context.newPage(),errors=[];
 page.on('pageerror',e=>errors.push(e.message));
-const setPreset=preset=>page.getByLabel('Reporting period',{exact:true}).selectOption(preset);
+const setPreset=preset=>page.getByRole('combobox',{name:'Reporting period',exact:true}).selectOption(preset);
 const assertMetric=async(tokens,cost,count)=>{
  assert.equal(await page.locator('#metric-tokens').textContent(),tokens);
  assert.equal(await page.locator('#metric-cost').textContent(),cost);
@@ -50,7 +50,7 @@ try{
  await setPreset('7d');await page.locator('#previous-period').click();await assertMetric('3K','$3.00',2);await page.locator('#next-period').click();await assertMetric('25K','$25.00',5);
  await apply('2026-10-13','2026-10-19');await assertMetric('14K','$14.00',4);assert.match(await page.locator('#date-caption').textContent(),/Oct 13, 2026.*Oct 19, 2026/);
  await page.locator('[data-view="sessions"]').click();assert.equal(await page.locator('#sessions-body tr').count(),4);
- await page.locator('[data-view="models"]').click();assert.equal(await page.locator('#models-body tr').count(),1);assert.equal(await page.locator('#models-body td').nth(2).textContent(),'13.6K');assert.equal(await page.locator('#models-body td').nth(4).textContent(),'400');assert.equal(await page.locator('#models-body td').nth(5).textContent(),'$14.00');
+ await page.locator('[data-view="models"]').click();assert.equal(await page.locator('#models-body tr').count(),1);assert.equal(await page.locator('#models-body td').nth(2).textContent(),'13.6K');assert.equal(await page.locator('#models-body td').nth(4).textContent(),'400');assert.equal(await page.locator('#models-body td').nth(5).locator('.cell-value').textContent(),'$14.00');
  await page.locator('[data-view="overview"]').click();assert.equal(await page.locator('#turns-body .turn-link').count(),4);assert.equal(await page.locator('#chart rect.chart-bar').count(),7);
  const downloadPromise=page.waitForEvent('download');await page.locator('#export').click();const download=await downloadPromise;
  assert.equal(download.suggestedFilename(),'meter-turns-2026-10-13_2026-10-19.csv');
@@ -84,7 +84,7 @@ try{
   await page.locator('#custom-range').click();await page.getByLabel('Start date',{exact:true}).fill('2026-10-20');await page.getByLabel('End date',{exact:true}).fill('2026-10-20');await page.locator('#include-time').check();await page.getByLabel('Start time',{exact:true}).fill(startTime);await page.getByLabel('End time',{exact:true}).fill(endTime);await page.getByRole('button',{name:'Apply dates',exact:true}).click();
  };
  await applyTime('11:59:59','11:59:59');await assertMetric('3K','$3.00',1);assert.match(await page.locator('#date-caption').textContent(),/11:59:59/);assert.match(await page.locator('#turn-time-note').textContent(),/selected times/);
- await page.locator('#turns-body .turn-link').first().click();assert.match(await page.locator('.detail-row').textContent(),/Selected timestamps/);assert.match(await page.locator('.detail-row').textContent(),/11:50:00/);
+ await page.locator('#turns-body .turn-link').first().click();assert.match(await page.locator('.detail-row').textContent(),/Selected timestamps/);assert.match(await page.locator('.detail-row').textContent(),/11:50:00/);await page.keyboard.press('Escape');await page.locator('#turn-dialog').waitFor({state:'hidden'});
  await page.locator('[data-view="sessions"]').click();assert.match(await page.locator('#sessions-body').textContent(),/3K/);await page.locator('[data-view="models"]').click();assert.match(await page.locator('#models-body').textContent(),/\$3.00/);await page.locator('[data-view="overview"]').click();
  const fineDownloadPromise=page.waitForEvent('download');await page.locator('#export').click();const fineDownload=await fineDownloadPromise;
  assert.equal(fineDownload.suggestedFilename(),'meter-turns-2026-10-20T11-59-59_2026-10-20T11-59-59-IST.csv');
@@ -113,7 +113,7 @@ try{
  await fakeReport({...report,usageEvents:[],coverage:{...report.coverage,eventDetailsVersion:0}});await assertMetric('0','$0.00',0);assert.match(await page.locator('#coverage-note').textContent(),/not ready/);
  await page.locator('#refresh').click();await page.locator('#range-history').waitFor({state:'hidden'});await assertMetric('7K','$7.00',1);
  const unknown={...usageEvents.at(-1),model:'unknown',tier:'unknown',pricedRequests:0,unpricedRequests:1,costUSD:0,legacyRequests:1};
- await fakeReport({...report,usageEvents:[unknown],turns:[]});assert.equal(await page.locator('#metric-cost').textContent(),'—');await page.locator('#turns-body .turn-link').first().click();assert.match(await page.locator('.detail-row').textContent(),/Unavailable/);assert.match(await page.locator('.detail-row').textContent(),/Legacy cumulative/);
+ await fakeReport({...report,usageEvents:[unknown],turns:[]});assert.equal(await page.locator('#metric-cost').textContent(),'—');await page.locator('#turns-body .turn-link').first().click();assert.match(await page.locator('.detail-row').textContent(),/Unavailable/);assert.match(await page.locator('.detail-row').textContent(),/Legacy cumulative/);await page.keyboard.press('Escape');await page.locator('#turn-dialog').waitFor({state:'hidden'});
  await page.locator('#refresh').click();await page.locator('#metric-cost').filter({hasText:'$7.00'}).waitFor();
  await setPreset('7d');await assertMetric('25K','$25.00',5); // original date behavior survives the time mode
  const mobile=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2,timezoneId:'Asia/Kolkata'}),phone=await mobile.newPage();
@@ -123,6 +123,12 @@ try{
   await phone.locator('#custom-range').tap();await phone.getByLabel('Start date',{exact:true}).fill('2026-10-20');await phone.getByLabel('End date',{exact:true}).fill('2026-10-20');await phone.locator('#include-time').check();
   await phone.getByLabel('Start time',{exact:true}).fill('11:59:59');await phone.getByLabel('End time',{exact:true}).fill('11:59:59');await phone.getByRole('button',{name:'Apply dates',exact:true}).tap();
   assert.equal(await phone.locator('#metric-tokens').textContent(),'3K');assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  const share=phone.locator('#turns-body .share-trigger').first(),tip=phone.getByRole('tooltip');
+  await share.tap();await tip.waitFor();
+  assert.match(await tip.innerText(),/100.0% of period tokens/);
+  const box=await tip.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=390);
+  await share.tap();await tip.waitFor({state:'hidden'});
+
  }finally{await mobile.close();}
  assert.deepEqual(errors,[]);
  console.log(JSON.stringify({passed:true,checks:['all presets in a different device timezone','midnight boundary inclusion','calendar and rolling navigation','inclusive custom dates','metrics/models/sessions/chart/CSV agree','draft cancellation','invalid and future ranges','empty range keeps dates','long-range chart clipping','partial-history disclosure','all-time aggregate preserved','320px/390px dialog and mobile apply','timed presets','fractional end-second boundaries','partial-turn scope and CSV','second navigation','invalid/future times','timed mobile dialog','return to original date behavior','no script errors'],ownerDataUsed:false}));
