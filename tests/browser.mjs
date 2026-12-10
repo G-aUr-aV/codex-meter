@@ -83,8 +83,53 @@ try{
  await page.locator('#privacy-logout').click();await page.locator('#login-screen').waitFor({state:'visible'});releaseRefresh();await completedRefresh;await page.waitForFunction(()=>!document.getElementById('refresh').disabled);
  assert.equal(await page.locator('#turns-body .turn-link').count(),0);assert.equal(await page.locator('#app').isHidden(),true);
  await page.unroute(origin+'/api/report');assert.equal((await context.request.get(origin+'/api/report')).status(),401);
- const manifest=await(await context.request.get(origin+'/manifest.webmanifest')).json();assert.equal(manifest.display,'standalone');assert.equal(manifest.icons.length,2);
- for(const icon of manifest.icons){const r=await context.request.get(origin+icon.src);assert.equal(r.status(),200);assert.match(r.headers()['content-type'],/image\/png/);}
+ const manifestResponse=await context.request.get(origin+'/manifest.webmanifest');
+ assert.match(manifestResponse.headers()['content-type'],/^application\/manifest\+json/);
+ const manifest=await manifestResponse.json();
+ assert.deepEqual([manifest.id,manifest.start_url,manifest.scope,manifest.display],['/','/','/','standalone']);
+ assert.deepEqual(manifest.icons.map(icon=>icon.purpose),['any','any','maskable']);
+ for(const icon of [...manifest.icons,{src:'/icon-touch-180.png',sizes:'180x180'}]){
+  const response=await context.request.get(origin+icon.src);
+  assert.equal(response.status(),200);
+  assert.match(response.headers()['content-type'],/^image\/png$/);
+  const bytes=await response.body(),[size]=icon.sizes.split('x').map(Number);
+  assert.equal(bytes.readUInt32BE(16),size);
+  assert.equal(bytes.readUInt32BE(20),size);
+ }
+ for(const shortcut of manifest.shortcuts){
+  if(shortcut.name==='Models')await page.goto('about:blank');
+  await page.goto(origin+shortcut.url);
+  await page.getByLabel('Passphrase',{exact:true}).fill('a replacement fixture passphrase');
+  await page.getByRole('button',{name:'Open your dashboard'}).click();
+  await page.locator('[aria-current="page"]').filter({hasText:shortcut.name}).waitFor();
+  assert.equal(await page.locator('#view-'+shortcut.name.toLowerCase()).isVisible(),true);
+  await page.locator('[data-view="privacy"]').click();
+  await page.locator('#privacy-logout').click();
+  await page.locator('#login-screen').waitFor({state:'visible'});
+ }
+ const worker=await context.request.get(origin+'/service-worker.js');
+ assert.match(worker.headers()['content-type'],/^text\/javascript/);
+ // Use a fresh context so the earlier report interception cannot affect worker startup.
+ const pwa=await browser.newContext();
+ try {
+  const offlinePage=await pwa.newPage();
+  await offlinePage.goto(origin);
+  await offlinePage.waitForFunction(()=>!!navigator.serviceWorker.controller);
+  const cached=await offlinePage.evaluate(async()=>{
+   const names=await caches.keys();
+   return (await Promise.all(names.map(async name=>(await (await caches.open(name)).keys()).map(request=>new URL(request.url).pathname)))).flat();
+  });
+  assert.deepEqual(cached,['/offline.html']);
+  await pwa.setOffline(true);
+  await offlinePage.goto('about:blank');
+  await offlinePage.goto(origin+'/#sessions');
+  await offlinePage.getByRole('heading',{name:'Meter is offline'}).waitFor();
+  assert.equal(await offlinePage.locator('html').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(27, 29, 28)');
+  assert.equal(await offlinePage.evaluate(()=>fetch('/api/report').then(()=>false,()=>true)),true);
+  await pwa.setOffline(false);
+  await offlinePage.getByRole('button',{name:'Try again'}).click();
+  await offlinePage.locator('#login-screen').waitFor({state:'visible'});
+ }finally{await pwa.close();}
  assert.deepEqual(errors,[]);assert.deepEqual(outbound,[]);
- console.log(JSON.stringify({passed:true,checks:['signed-out gate','bootstrap login and mandatory passphrase replacement','dashboard','chart switch','turn details','CSV export','all navigation','390px layout','mobile password rotation','logout during in-flight refresh','install manifest/icons','no browser errors','no third-party requests'],screenshots:'artifacts/desktop.png and artifacts/mobile.png (invented data)'}));
+ console.log(JSON.stringify({passed:true,checks:['signed-out gate','bootstrap login and mandatory passphrase replacement','dashboard','chart switch','turn details','CSV export','all navigation','390px layout','mobile password rotation','logout during in-flight refresh','install manifest and icon sizes','cold and warm shortcuts','offline fallback and recovery','no browser errors','no third-party requests'],screenshots:'artifacts/desktop.png and artifacts/mobile.png (invented data)'}));
 }finally{await browser.close();await new Promise(r=>app.close(r));await rm(dir,{recursive:true,force:true});}

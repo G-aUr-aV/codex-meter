@@ -78,8 +78,16 @@ export async function createApp(config) {
     ['/','index.html','text/html; charset=utf-8'],['/app.js','app.js','text/javascript; charset=utf-8'],
     ['/style.css','style.css','text/css; charset=utf-8'],['/time-range.mjs','time-range.mjs','text/javascript; charset=utf-8'],
     ['/usage.mjs','usage.mjs','text/javascript; charset=utf-8'],['/manifest.webmanifest','manifest.webmanifest','application/manifest+json'],
-    ['/icon.svg','icon.svg','image/svg+xml'],['/icon-192.png','icon-192.png','image/png'],['/icon-512.png','icon-512.png','image/png']
+    ['/icon.svg','icon.svg','image/svg+xml'],
+    ['/icon-192.png','icon-192.png','image/png'],['/icon-512.png','icon-512.png','image/png'],
+    ['/register-icon-192.png','icon-192.png','image/png'],['/register-icon-512.png','icon-512.png','image/png'],
+    ['/icon-maskable-512.png','icon-maskable-512.png','image/png'],['/icon-touch-180.png','icon-touch-180.png','image/png'],
+    ['/service-worker.js','service-worker.js','text/javascript; charset=utf-8'],['/offline.html','offline.html','text/html; charset=utf-8']
   ]) assets.set(url,{body:await readFile(path.join(publicRoot,file)),mime});
+  // Permit only the known embedded stylesheet on the self-contained offline page.
+  const offlineStyle=assets.get('/offline.html').body.toString('utf8').match(/<style>([\s\S]+?)<\/style>/)[1];
+  const offlineStyleHash=createHash('sha256').update(offlineStyle).digest('base64');
+
   const sessions=new Map(), attempts=new Map();
   let activeHashes=0, changingPassword=false, cached=null, cachedAt=0, snapshotLoad=null;
   // One bounded load/compression at a time; concurrent readers share immutable
@@ -152,7 +160,7 @@ export async function createApp(config) {
   const server=http.createServer({maxHeaderSize:8192,requestTimeout:10000,headersTimeout:8000,keepAliveTimeout:3000},async(req,res)=>{
     res._headOnly=req.method==='HEAD';
     res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
-    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'");
+    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'");
     res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=()');
     if(secure)res.setHeader('Strict-Transport-Security','max-age=31536000');
@@ -170,7 +178,11 @@ export async function createApp(config) {
       if(url.search)return reply(res,400,{error:'Unexpected query parameters'});
       if(req.method==='GET'||req.method==='HEAD'){
         const asset=assets.get(url.pathname);
-        if(asset)return reply(res,200,asset.body,asset.mime);
+        if(asset){
+          if(url.pathname==='/offline.html')res.setHeader('Content-Security-Policy',
+            `default-src 'none'; style-src 'sha256-${offlineStyleHash}'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`);
+          return reply(res,200,asset.body,asset.mime);
+        }
       }
       const s=session(req);
       if(url.pathname==='/api/session'&&['GET','HEAD'].includes(req.method))return reply(res,200,s?

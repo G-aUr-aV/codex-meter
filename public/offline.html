@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1b1d1c">
+<title>Meter is offline</title>
+<style>
+  :root{color-scheme:dark;background:#1b1d1c;color:#f0eee7;font:16px/1.55 system-ui,sans-serif}
+  body{margin:0;min-height:100vh;display:grid;place-items:center;padding:18px;box-sizing:border-box}
+  main{width:min(100%,410px);box-sizing:border-box;padding:28px;border:1px solid #4a5144;border-radius:12px;background:#282c25;box-shadow:0 4px 18px #111410}
+  h1{font-size:26px;line-height:1.15;margin:12px 0}
+  p{color:#c1c7b7;margin:0}
+  button{display:inline-block;cursor:pointer;font:inherit;margin-top:18px;padding:8px 14px;border:1px solid #a9b780;border-radius:6px;background:#d0dba7;color:#1b2818;text-decoration:none;font-weight:650}
+  button:focus-visible{outline:2px solid #ffc491;outline-offset:4px}
+</style>
+</head>
+<body>
+<main>
+  <svg aria-hidden="true" width="34" height="34" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+    <rect x="1" y="1" width="30" height="30" rx="7" fill="#394237"/>
+    <path d="M8 23v-5m8 5V13" stroke="#c3d2a4" stroke-width="4" stroke-linecap="round"/>
+    <path d="M24 23V8" stroke="#ffc491" stroke-width="4" stroke-linecap="round"/>
+  </svg>
+  <h1>Meter is offline</h1>
+  <p>Reconnect to the computer running Meter, or start the Meter service if it has stopped. Your usage is only available while that service is reachable.</p>
+  <form action="/" method="get"><button type="submit">Try again</button></form>
+</main>
+</body>
+</html>

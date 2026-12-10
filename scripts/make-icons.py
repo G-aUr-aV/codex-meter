@@ -1,25 +1,41 @@
-"""Generate the application's simple code-native bar icon without external dependencies."""
+"""Render Meter's SVG master with Ubuntu's SVG image loader.
+
+Run /usr/bin/python3 scripts/make-icons.py with python3-gi,
+gir1.2-rsvg-2.0, and python3-pil installed. Generated PNGs are checked in.
+"""
 from pathlib import Path
-import struct
-import zlib
 
-def png(size):
-    rows=[]
-    for y in range(size):
-        row=bytearray()
-        for x in range(size):
-            a,b=x*512/size,y*512/size
-            color=(23,45,39)
-            for bx,by in [(112,247),(222,169),(332,112)]:
-                if bx<=a<bx+67 and by<=b<400:
-                    color=(214,239,136)
-            row.extend(color)
-        rows.append(b'\x00'+row)
-    def chunk(kind,data):
-        return struct.pack('!I',len(data))+kind+data+struct.pack('!I',zlib.crc32(kind+data)&0xffffffff)
-    return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('!2I5B',size,size,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(b''.join(rows),9))+chunk(b'IEND',b'')
+import gi
+from PIL import Image
 
-if __name__=='__main__':
-    root=Path(__file__).resolve().parents[1]/'public'
-    for size in (192,512):
-        (root/f'icon-{size}.png').write_bytes(png(size))
+gi.require_version('Rsvg', '2.0')
+from gi.repository import Rsvg
+
+
+def render(svg, output, size):
+    # Render the 512px master at native size, then resample with antialiasing.
+    pixbuf = Rsvg.Handle.new_from_data(svg.encode('utf-8')).get_pixbuf()
+    mode = 'RGBA' if pixbuf.get_has_alpha() else 'RGB'
+    image = Image.frombytes(
+        mode, (pixbuf.get_width(), pixbuf.get_height()), pixbuf.get_pixels(),
+        'raw', mode, pixbuf.get_rowstride(),
+    )
+    image.resize((size, size), Image.Resampling.LANCZOS).save(output, optimize=True)
+
+
+if __name__ == '__main__':
+    public = Path(__file__).resolve().parents[1] / 'public'
+    master = (public / 'register-icon.svg').read_text(encoding='utf-8')
+    # Keep the meter artwork inside the maskable zone and fill the outer canvas.
+    # Apple touch icons use the same opaque artwork so the OS can apply its corners.
+    first_tag = master.index('>') + 1
+    maskable = (
+        master[:first_tag] + '<rect width="512" height="512" fill="#272d24"/>'
+        '<g transform="translate(56 56) scale(.78125)">' +
+        master[first_tag:].replace('</svg>', '</g></svg>')
+    )
+    for svg, filename, size in [
+        (master, 'icon-192.png', 192), (master, 'icon-512.png', 512),
+        (maskable, 'icon-maskable-512.png', 512), (maskable, 'icon-touch-180.png', 180),
+    ]:
+        render(svg, public / filename, size)

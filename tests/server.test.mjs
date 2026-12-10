@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {request as httpRequest} from 'node:http';
 import {gunzipSync} from 'node:zlib';
+import {createHash} from 'node:crypto';
 import {createApp,hashPassphrase,sanitizeReport} from '../server.mjs';
 const pass='a test passphrase for fixtures only';
 async function fixture(t,{mustChange=false,catalog}={}){
@@ -34,6 +35,22 @@ test('unauthenticated report denied and static routes cannot expose local files'
  const f=await fixture(t);assert.equal((await f.request('/api/report')).status,401);
  for(const p of ['/auth.json','/pricing.json','/collector.py','/.git/config','/..%2f..%2fauth.json','/input/sessions','/api/report?path=/etc/passwd'])assert.ok([400,401,404].includes((await f.request(p)).status));
  const home=await f.request('/');assert.equal(home.status,200);assert.equal(home.headers.get('cache-control'),'no-store');assert.match(home.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+});
+test('web app assets are public and only the fallback permits its embedded style',async t=>{
+ const f=await fixture(t);
+ const home=await f.request('/');
+ assert.match(home.headers.get('content-security-policy'),/worker-src 'self'/);
+ const worker=await f.request('/service-worker.js');
+ assert.equal(worker.status,200);
+ assert.match(worker.headers.get('content-type'),/^text\/javascript/);
+ assert.equal(worker.headers.get('cache-control'),'no-store');
+ const offline=await f.request('/offline.html');
+ assert.equal(offline.status,200);
+ const html=await offline.text(),style=html.match(/<style>([\s\S]+?)<\/style>/)[1];
+ const hash=createHash('sha256').update(style).digest('base64');
+ assert.ok(offline.headers.get('content-security-policy').includes("style-src 'sha256-"+hash+"'"));
+ assert.ok(!home.headers.get('content-security-policy').includes(hash));
+ assert.equal((await f.request('/api/report')).status,401);
 });
 test('login sets protected cookie; report requires valid session; logout invalidates it',async t=>{
  const f=await fixture(t),{r,cookie,s}=await f.login();assert.equal(r.status,200);assert.match(r.headers.get('set-cookie'),/HttpOnly/);assert.match(r.headers.get('set-cookie'),/SameSite=Strict/);

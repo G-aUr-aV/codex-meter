@@ -34,6 +34,7 @@ function toast(text){$('toast').textContent=text;$('toast').hidden=false;setTime
 async function signedIn(session){
  csrf=session.csrf;requiredChange=session.mustChangePassword;
  if(requiredChange){$('login-screen').hidden=false;$('app').hidden=true;openPassword(true);return;}
+ readNavigation();
  $('login-screen').hidden=true;$('app').hidden=false;
  await refresh();
 }
@@ -573,3 +574,9 @@ narrowChart.addEventListener('change',()=>{if(report)renderChart(period());});
 setInterval(()=>{if(!document.hidden&&csrf&&!requiredChange)refresh();},30000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&csrf)refresh();});
 api('/api/session').then(s=>{if(s.authenticated)signedIn(s);}).catch(()=>{$('login-error').textContent='Unable to connect. Please try again.';});
+
+if ('serviceWorker' in navigator) {
+ navigator.serviceWorker.register('/service-worker.js').catch(error => {
+  console.warn('Meter could not set up offline startup:', error.message);
+ });
+}
