@@ -1,6 +1,7 @@
 # Meter
 
 [![CI](https://github.com/G-aUr-aV/codex-meter/actions/workflows/ci.yml/badge.svg)](https://github.com/G-aUr-aV/codex-meter/actions/workflows/ci.yml)
+[![Ask DeepWiki](https://img.shields.io/badge/Ask-DeepWiki-4B32C3)](https://deepwiki.com/G-aUr-aV/codex-meter)
 
 A passive, local Codex usage dashboard. The collector incrementally parses selected local session logs and publishes sanitized numeric reports. The web process receives reports rather than raw prompts, responses or account credentials.
 
