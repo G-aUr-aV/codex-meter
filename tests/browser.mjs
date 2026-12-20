@@ -124,7 +124,7 @@ try{
   await offlinePage.goto('about:blank');
   await offlinePage.goto(origin+'/#sessions');
   await offlinePage.getByRole('heading',{name:'Meter is offline'}).waitFor();
-  assert.equal(await offlinePage.locator('html').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(27, 29, 28)');
+  assert.equal(await offlinePage.locator('html').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(17, 17, 22)');
   assert.equal(await offlinePage.evaluate(()=>fetch('/api/report').then(()=>false,()=>true)),true);
   await pwa.setOffline(false);
   await offlinePage.getByRole('button',{name:'Try again'}).click();

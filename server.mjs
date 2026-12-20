@@ -76,6 +76,7 @@ export async function createApp(config) {
   const assets=new Map();
   for (const [url,file,mime] of [
     ['/','index.html','text/html; charset=utf-8'],['/app.js','app.js','text/javascript; charset=utf-8'],
+    ['/Geist-Variable.woff2','Geist-Variable.woff2','font/woff2'],
     ['/style.css','style.css','text/css; charset=utf-8'],['/time-range.mjs','time-range.mjs','text/javascript; charset=utf-8'],
     ['/usage.mjs','usage.mjs','text/javascript; charset=utf-8'],['/manifest.webmanifest','manifest.webmanifest','application/manifest+json'],
     ['/icon.svg','icon.svg','image/svg+xml'],
@@ -160,7 +161,7 @@ export async function createApp(config) {
   const server=http.createServer({maxHeaderSize:8192,requestTimeout:10000,headersTimeout:8000,keepAliveTimeout:3000},async(req,res)=>{
     res._headOnly=req.method==='HEAD';
     res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
-    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'");
+    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'");
     res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=()');
     if(secure)res.setHeader('Strict-Transport-Security','max-age=31536000');

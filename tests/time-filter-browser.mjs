@@ -42,10 +42,105 @@ try{
  await page.clock.setFixedTime(new Date(now));
  await page.goto(origin);await page.getByLabel('Passphrase',{exact:true}).fill(pass);await page.getByRole('button',{name:'Open your dashboard'}).click();await page.locator('#app').waitFor({state:'visible'});await page.locator('#metric-tokens').filter({hasText:'25K'}).waitFor();
  await assertMetric('25K','$25.00',5);assert.equal(await page.locator('#next-period').isDisabled(),true);
+ // The preference survives reload. No report or session data belongs in local storage.
+ const theme=page.locator('#theme'),html=page.locator('html');
+ assert.equal(await html.getAttribute('data-theme'),'dark');
+ await theme.click();
+ assert.equal(await html.getAttribute('data-theme'),'light');
+ await page.reload();
+ await page.locator('#metric-tokens').filter({hasText:'25K'}).waitFor();
+ assert.equal(await html.getAttribute('data-theme'),'light');
+ assert.deepEqual(await page.evaluate(()=>Object.values(localStorage)),['light']);
+ await theme.click();
+ assert.equal(await html.getAttribute('data-theme'),'dark');
+
+ // Five turns include one split across two requests. Count both on Oct 20.
+ const buckets=page.locator('#chart .bucket'),undoZoom=page.locator('#undo-zoom');
+ const waitTokens=tokens=>page.locator('#metric-tokens').filter({hasText:tokens}).waitFor();
+ await page.locator('#chart-requests').click();
+ assert.equal(await page.locator('#mix-title').innerText(),'Requests by model');
+ assert.match(await page.locator('#chart-total').innerText(),/\b6\b/);
+ assert.equal(await buckets.count(),7);
+ await buckets.last().press('Enter');
+ await waitTokens('13K');
+ await assertMetric('13K','$13.00',2);
+ assert.match(await page.locator('#date-caption').textContent(),/Oct 20, 2026/);
+ assert.match(await page.locator('#chart-total').innerText(),/\b3\b/);
+ await undoZoom.click();
+ await waitTokens('25K');
+ assert.equal(await page.locator('#period-select').inputValue(),'7d');
+ assert.ok(await buckets.last().evaluate(el=>el===document.activeElement));
+ await buckets.last().click();
+ await waitTokens('13K');
+ await page.goBack();
+ await waitTokens('25K');
+ await assertMetric('25K','$25.00',5);
+ assert.equal(await page.locator('#period-select').inputValue(),'7d');
+ await page.locator('#chart-cost').click();
  for(const [preset,tokens,cost,count]of [['today','13K','$13.00',2],['yesterday','5K','$5.00',1],['this-week','18K','$18.00',3],['last-week','9K','$9.00',3],['this-month','36K','$36.00',8],['last-month','9K','$9.00',1],['30d','45K','$45.00',9],['90d','45K','$45.00',9],['this-year','45K','$45.00',9],['last-year','0','$0.00',0],['all','45K','$45.00',9]]){
   await setPreset(preset);await assertMetric(tokens,cost,count);
  }
  assert.equal(await page.locator('#previous-period').isDisabled(),true);
+ // The oldest turn is the most expensive. Sorting must compose with filtering.
+ const sort=page.locator('#turn-sort'),filter=page.locator('#model-filter');
+ const turnLinks=page.locator('#turns-body .turn-link');
+ const firstTurn=async n=>assert.equal(await turnLinks.first().getAttribute('id'),'turns-'+id(n));
+ await firstTurn(9);
+ await sort.selectOption('cost');
+ await firstTurn(1);
+ await filter.selectOption(model);
+ assert.equal(await turnLinks.count(),8);
+ await sort.selectOption('recent');
+ await firstTurn(8);
+ await sort.selectOption('tokens');
+ await firstTurn(1);
+ await filter.selectOption('all');
+ await sort.selectOption('recent');
+ await firstTurn(9);
+ // Each export follows the displayed view, including roles and the sort order.
+ const downloadRows=async(type,count)=>{
+  const downloading=page.waitForEvent('download');
+  await page.locator('#export').click();
+  const download=await downloading;
+  assert.ok(download.suggestedFilename().startsWith('meter-'+type+'-'));
+  let csv='';
+  for await(const chunk of await download.createReadStream())csv+=chunk;
+  const [columns,...lines]=csv.trim().split('\r\n').map(row=>row.split(','));
+  assert.equal(lines.length,count);
+  return lines.map(row=>Object.fromEntries(columns.map((name,i)=>[name,row[i]])));
+ };
+ await page.locator('#model-row-0').click();
+ assert.equal(await filter.inputValue(),model);
+ await sort.selectOption('cost');
+ const ranked=await downloadRows('turns',8);
+ assert.equal(ranked[0].id,id(1));
+ assert.ok(ranked.every(row=>row.model===model));
+ await page.locator('#role-filter').selectOption('Agent');
+ assert.equal(await turnLinks.count(),0);
+ await page.locator('#clear-filters').click();
+ assert.equal(await turnLinks.count(),9);
+ await sort.selectOption('recent');
+ await page.locator('[data-view="models"]').click();
+ const modelsExport=await downloadRows('models',2);
+ assert.equal(modelsExport.reduce((n,row)=>n+Number(row.total_tokens),0),45000);
+ await page.locator('#models-body .text-button').first().click();
+ assert.equal(await filter.inputValue(),model);
+ await page.locator('#back-chart').click();
+ assert.ok(await page.locator('#model-row-0').evaluate(el=>el===document.activeElement));
+ await page.locator('#clear-filters').click();
+ await page.locator('[data-view="sessions"]').click();
+ const sessionsExport=await downloadRows('sessions',9);
+ assert.equal(sessionsExport.reduce((n,row)=>n+Number(row.costUSD),0),45);
+ await page.locator('[data-view="overview"]').click();
+ // Sorting or exporting between refreshes must not silently move a rolling window.
+ await setPreset('15m');
+ await page.clock.setFixedTime(new Date(now+16*60*1000));
+ await page.locator('#chart-requests').click();
+ assert.match(await page.locator('#chart-total').innerText(),/\b2\b/);
+ const fixed=await downloadRows('turns',1);
+ assert.equal(fixed[0].total_tokens,'7000');
+ await page.clock.setFixedTime(new Date(now));
+ await page.locator('#chart-cost').click();
  await setPreset('this-month');await page.locator('#previous-period').click();await assertMetric('9K','$9.00',1);assert.match(await page.locator('#date-caption').textContent(),/Sep 1, 2026.*Sep 30, 2026/);await page.locator('#next-period').click();await assertMetric('36K','$36.00',8);
  await setPreset('7d');await page.locator('#previous-period').click();await assertMetric('3K','$3.00',2);await page.locator('#next-period').click();await assertMetric('25K','$25.00',5);
  await apply('2026-10-13','2026-10-19');await assertMetric('14K','$14.00',4);assert.match(await page.locator('#date-caption').textContent(),/Oct 13, 2026.*Oct 19, 2026/);
@@ -93,6 +188,13 @@ try{
  await page.locator('#previous-period').click();await assertMetric('0','$0.00',0);await page.locator('#next-period').click();await assertMetric('3K','$3.00',1);
  await applyTime('12:00:00','12:00:00');await assertMetric('4K','$4.00',1);assert.equal(await page.locator('#next-period').isDisabled(),true);
  await applyTime('11:59:59','12:00:00');await assertMetric('7K','$7.00',1);assert.match(await page.locator('#chart-subtitle').textContent(),/second/);assert.equal(await page.locator('#chart rect.chart-bar').count(),2);
+ await buckets.first().click();
+ await waitTokens('3K');
+ await assertMetric('3K','$3.00',1);
+ await undoZoom.click();
+ await waitTokens('7K');
+ await assertMetric('7K','$7.00',1);
+ assert.equal(await buckets.count(),2);
  await page.locator('#chart-cost').click();assert.match(await page.locator('#chart-total').textContent(),/\$7.00/);await page.locator('#chart-tokens').click();
  await applyTime('12:00:00','11:59:59');assert.match(await page.locator('#range-error').textContent(),/start date and time/);await page.locator('#cancel-range').click();await assertMetric('7K','$7.00',1);
  await applyTime('11:59:59','12:00:01');assert.match(await page.locator('#range-error').textContent(),/now/);await page.locator('#cancel-range').click();
@@ -113,13 +215,23 @@ try{
  await fakeReport({...report,usageEvents:[],coverage:{...report.coverage,eventDetailsVersion:0}});await assertMetric('0','$0.00',0);assert.match(await page.locator('#coverage-note').textContent(),/not ready/);
  await page.locator('#refresh').click();await page.locator('#range-history').waitFor({state:'hidden'});await assertMetric('7K','$7.00',1);
  const unknown={...usageEvents.at(-1),model:'unknown',tier:'unknown',pricedRequests:0,unpricedRequests:1,costUSD:0,legacyRequests:1};
- await fakeReport({...report,usageEvents:[unknown],turns:[]});assert.equal(await page.locator('#metric-cost').textContent(),'—');await page.locator('#turns-body .turn-link').first().click();assert.match(await page.locator('.detail-row').textContent(),/Unavailable/);assert.match(await page.locator('.detail-row').textContent(),/Legacy cumulative/);await page.keyboard.press('Escape');await page.locator('#turn-dialog').waitFor({state:'hidden'});
+ await fakeReport({...report,usageEvents:[unknown],turns:[]});assert.equal(await page.locator('#metric-cost').textContent(),'—');
+ assert.equal(await page.locator('#chart-total').innerText(),'Tokens · 4K');
+ await page.locator('#chart-cost').click();
+ assert.equal(await page.locator('#chart-total').innerText(),'Total · Unpriced');
+ assert.equal(await page.locator('#cost-change').innerText(),'');
+ await page.locator('#turns-body .turn-link').first().click();assert.match(await page.locator('.detail-row').textContent(),/Unavailable/);assert.match(await page.locator('.detail-row').textContent(),/Legacy cumulative/);await page.keyboard.press('Escape');await page.locator('#turn-dialog').waitFor({state:'hidden'});
  await page.locator('#refresh').click();await page.locator('#metric-cost').filter({hasText:'$7.00'}).waitFor();
  await setPreset('7d');await assertMetric('25K','$25.00',5); // original date behavior survives the time mode
  const mobile=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2,timezoneId:'Asia/Kolkata'}),phone=await mobile.newPage();
  try{
   phone.on('pageerror',e=>errors.push(e.message));await phone.clock.setFixedTime(new Date(now));await phone.goto(origin);
   await phone.getByLabel('Passphrase',{exact:true}).fill(pass);await phone.getByRole('button',{name:'Open your dashboard'}).tap();await phone.locator('#metric-tokens').filter({hasText:'25K'}).waitFor();
+  await phone.locator('#chart .bucket').last().tap();
+  await phone.locator('#metric-tokens').filter({hasText:'13K'}).waitFor();
+  await phone.locator('#undo-zoom').tap();
+  await phone.locator('#metric-tokens').filter({hasText:'25K'}).waitFor();
+  assert.equal(await phone.locator('#period-select').inputValue(),'7d');
   await phone.locator('#custom-range').tap();await phone.getByLabel('Start date',{exact:true}).fill('2026-10-20');await phone.getByLabel('End date',{exact:true}).fill('2026-10-20');await phone.locator('#include-time').check();
   await phone.getByLabel('Start time',{exact:true}).fill('11:59:59');await phone.getByLabel('End time',{exact:true}).fill('11:59:59');await phone.getByRole('button',{name:'Apply dates',exact:true}).tap();
   assert.equal(await phone.locator('#metric-tokens').textContent(),'3K');assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
@@ -131,5 +243,5 @@ try{
 
  }finally{await mobile.close();}
  assert.deepEqual(errors,[]);
- console.log(JSON.stringify({passed:true,checks:['all presets in a different device timezone','midnight boundary inclusion','calendar and rolling navigation','inclusive custom dates','metrics/models/sessions/chart/CSV agree','draft cancellation','invalid and future ranges','empty range keeps dates','long-range chart clipping','partial-history disclosure','all-time aggregate preserved','320px/390px dialog and mobile apply','timed presets','fractional end-second boundaries','partial-turn scope and CSV','second navigation','invalid/future times','timed mobile dialog','return to original date behavior','no script errors'],ownerDataUsed:false}));
+ console.log(JSON.stringify({passed:true,checks:['model, session and sorted turn exports','rolling window snapshot consistency','unpriced activity','theme persistence','chart request counts','keyboard and touch zoom','zoom return, focus and browser Back','turn sorting with model filter','all presets in a different device timezone','midnight boundary inclusion','calendar and rolling navigation','inclusive custom dates','metrics/models/sessions/chart/CSV agree','draft cancellation','invalid and future ranges','empty range keeps dates','long-range chart clipping','partial-history disclosure','all-time aggregate preserved','320px/390px dialog and mobile apply','timed presets','fractional end-second boundaries','partial-turn scope and CSV','second navigation','invalid/future times','timed mobile dialog','return to original date behavior','no script errors'],ownerDataUsed:false}));
 }finally{await browser.close();await new Promise(r=>app.close(r));await rm(dir,{recursive:true,force:true});}

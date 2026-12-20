@@ -1,6 +1,6 @@
 const prefix = 'codex-meter-offline-';
 // Bump when offline.html changes so waiting workers keep their own fallback.
-const version = prefix + '1';
+const version = prefix + '2';
 const entry = new URL(self.registration.scope);
 const offlinePage = new URL('offline.html', entry).href;
 

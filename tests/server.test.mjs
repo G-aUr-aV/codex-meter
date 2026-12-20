@@ -40,6 +40,11 @@ test('web app assets are public and only the fallback permits its embedded style
  const f=await fixture(t);
  const home=await f.request('/');
  assert.match(home.headers.get('content-security-policy'),/worker-src 'self'/);
+ assert.match(home.headers.get('content-security-policy'),/font-src 'self';/);
+ const font=await f.request('/Geist-Variable.woff2');
+ assert.equal(font.status,200);
+ assert.equal(font.headers.get('content-type'),'font/woff2');
+ assert.equal(Buffer.from(await font.arrayBuffer()).subarray(0,4).toString(),'wOF2');
  const worker=await f.request('/service-worker.js');
  assert.equal(worker.status,200);
  assert.match(worker.headers.get('content-type'),/^text\/javascript/);
